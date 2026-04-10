@@ -1,0 +1,765 @@
+================================================================================
+QUERY 1: Regional Pipeline Overview
+================================================================================
+
+-- BUSINESS QUESTION: Which regions are driving the most construction activity
+-- in the latest full year? Rank all regions by total consent value to show
+-- where the building pipeline is strongest.
+-- Demonstrates: aggregation, RANK() window function, multiple metrics
+
+SELECT
+    r.region_name                                       AS region,
+    SUM(f.number_of_consents)                           AS total_consents,
+    ROUND(SUM(f.value_nzd) / 1e6, 1)                   AS total_value_millions,
+    ROUND(SUM(f.floor_area_sqm) / 1000, 0)             AS total_floor_area_000sqm,
+    ROUND(SUM(f.value_nzd) / NULLIF(SUM(f.number_of_consents), 0), 0)
+                                                        AS avg_value_per_consent,
+    RANK() OVER (ORDER BY SUM(f.value_nzd) DESC)        AS value_rank
+FROM fact_region_consents f
+JOIN dim_date d          ON f.date_id = d.date_id
+JOIN dim_region r        ON f.region_id = r.region_id
+JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+WHERE d.year = 2025
+  AND r.is_aggregate = 0
+  AND bt.building_type_name = 'All buildings'
+  AND f.consent_nature = 'New'
+GROUP BY r.region_name
+ORDER BY value_rank;
+
+--------------------------------------------------------------------------------
+region                       total_consents    total_value_millions    total_floor_area_000sqm    avg_value_per_consent    value_rank
+-------------------------  ----------------  ----------------------  -------------------------  -----------------------  ------------
+Auckland Region                     16108.0                  9746.7                     2771.0                 605087.0             1
+Canterbury Region                    7980.0                  4042.6                     1511.0                 506593.0             2
+Waikato Region                       3625.0                  2014.8                      757.0                 555799.0             3
+Otago Region                         2882.0                  1664.7                      459.0                 577626.0             4
+Wellington Region                    2357.0                  1448.0                      352.0                 614334.0             5
+Bay of Plenty Region                 1599.0                   932.6                      311.0                 583218.0             6
+Manawatu-Whanganui Region            1322.0                   702.7                      249.0                 531519.0             7
+Northland Region                      944.0                   497.3                      188.0                 526768.0             8
+Hawke's Bay Region                    768.0                   437.6                      169.0                 569769.0             9
+Southland Region                      642.0                   348.1                      175.0                 542270.0            10
+Taranaki Region                       579.0                   279.8                      124.0                 483324.0            11
+Tasman Region                         333.0                   237.4                       71.0                 713015.0            12
+Nelson Region                         278.0                   144.5                       46.0                 519855.0            13
+Marlborough Region                    224.0                   139.8                       47.0                 624200.0            14
+West Coast Region                     215.0                    90.8                       34.0                 422439.0            15
+Gisborne Region                       230.0                    86.4                       27.0                 375502.0            16
+
+(16 rows)
+
+================================================================================
+QUERY 2: Year-over-Year Growth by Region
+================================================================================
+
+-- BUSINESS QUESTION: Which regions have grown or shrunk their building consent
+-- volumes over the last five years? Identify where construction momentum is
+-- accelerating vs stalling so resource allocation can be prioritised.
+-- Demonstrates: LAG() window function, YoY percentage change calculation
+
+WITH annual_consents AS (
+    SELECT
+        r.region_name,
+        d.year,
+        SUM(f.number_of_consents) AS annual_consents
+    FROM fact_region_consents f
+    JOIN dim_date d          ON f.date_id = d.date_id
+    JOIN dim_region r        ON f.region_id = r.region_id
+    JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+    WHERE d.year BETWEEN 2020 AND 2025
+      AND r.is_aggregate = 0
+      AND bt.building_type_name = 'All buildings'
+      AND f.consent_nature = 'New'
+    GROUP BY r.region_name, d.year
+)
+SELECT
+    region_name,
+    year,
+    annual_consents,
+    LAG(annual_consents) OVER (PARTITION BY region_name ORDER BY year)
+                                                    AS prev_year_consents,
+    ROUND(
+        (annual_consents - LAG(annual_consents)
+            OVER (PARTITION BY region_name ORDER BY year))
+        * 100.0
+        / NULLIF(LAG(annual_consents)
+            OVER (PARTITION BY region_name ORDER BY year), 0),
+        1
+    )                                               AS yoy_change_pct
+FROM annual_consents
+ORDER BY region_name, year;
+
+--------------------------------------------------------------------------------
+region_name                  year    annual_consents    prev_year_consents    yoy_change_pct
+-------------------------  ------  -----------------  --------------------  ----------------
+Auckland Region              2020            17519.0
+Auckland Region              2021            21310.0               17519.0              21.6
+Auckland Region              2022            21941.0               21310.0               3.0
+Auckland Region              2023            16062.0               21941.0             -26.8
+Auckland Region              2024            14459.0               16062.0             -10.0
+Auckland Region              2025            16108.0               14459.0              11.4
+Bay of Plenty Region         2020             2484.0
+Bay of Plenty Region         2021             2933.0                2484.0              18.1
+Bay of Plenty Region         2022             2287.0                2933.0             -22.0
+Bay of Plenty Region         2023             1884.0                2287.0             -17.6
+Bay of Plenty Region         2024             1840.0                1884.0              -2.3
+Bay of Plenty Region         2025             1599.0                1840.0             -13.1
+Canterbury Region            2020             6701.0
+Canterbury Region            2021             8537.0                6701.0              27.4
+Canterbury Region            2022             9664.0                8537.0              13.2
+Canterbury Region            2023             7600.0                9664.0             -21.4
+Canterbury Region            2024             7187.0                7600.0              -5.4
+Canterbury Region            2025             7980.0                7187.0              11.0
+Gisborne Region              2020              190.0
+Gisborne Region              2021              286.0                 190.0              50.5
+Gisborne Region              2022              264.0                 286.0              -7.7
+Gisborne Region              2023              260.0                 264.0              -1.5
+Gisborne Region              2024              242.0                 260.0              -6.9
+Gisborne Region              2025              230.0                 242.0              -5.0
+Hawke's Bay Region           2020             1211.0
+Hawke's Bay Region           2021             1314.0                1211.0               8.5
+Hawke's Bay Region           2022              940.0                1314.0             -28.5
+Hawke's Bay Region           2023              967.0                 940.0               2.9
+Hawke's Bay Region           2024              835.0                 967.0             -13.7
+Hawke's Bay Region           2025              768.0                 835.0              -8.0
+Manawatu-Whanganui Region    2020             1646.0
+Manawatu-Whanganui Region    2021             1991.0                1646.0              21.0
+Manawatu-Whanganui Region    2022             1683.0                1991.0             -15.5
+Manawatu-Whanganui Region    2023             1453.0                1683.0             -13.7
+Manawatu-Whanganui Region    2024             1373.0                1453.0              -5.5
+Manawatu-Whanganui Region    2025             1322.0                1373.0              -3.7
+Marlborough Region           2020              364.0
+Marlborough Region           2021              352.0                 364.0              -3.3
+Marlborough Region           2022              377.0                 352.0               7.1
+Marlborough Region           2023              343.0                 377.0              -9.0
+Marlborough Region           2024              305.0                 343.0             -11.1
+Marlborough Region           2025              224.0                 305.0             -26.6
+Nelson Region                2020              276.0
+Nelson Region                2021              270.0                 276.0              -2.2
+Nelson Region                2022              324.0                 270.0              20.0
+Nelson Region                2023              283.0                 324.0             -12.7
+Nelson Region                2024              222.0                 283.0             -21.6
+Nelson Region                2025              278.0                 222.0              25.2
+Northland Region             2020             1295.0
+Northland Region             2021             1770.0                1295.0              36.7
+Northland Region             2022             1775.0                1770.0               0.3
+Northland Region             2023             1173.0                1775.0             -33.9
+Northland Region             2024             1008.0                1173.0             -14.1
+Northland Region             2025              944.0                1008.0              -6.3
+Otago Region                 2020             2346.0
+Otago Region                 2021             2774.0                2346.0              18.2
+Otago Region                 2022             2800.0                2774.0               0.9
+Otago Region                 2023             2276.0                2800.0             -18.7
+Otago Region                 2024             2580.0                2276.0              13.4
+Otago Region                 2025             2882.0                2580.0              11.7
+Southland Region             2020              580.0
+Southland Region             2021              720.0                 580.0              24.1
+Southland Region             2022              699.0                 720.0              -2.9
+Southland Region             2023              498.0                 699.0             -28.8
+Southland Region             2024              510.0                 498.0               2.4
+Southland Region             2025              642.0                 510.0              25.9
+Taranaki Region              2020              931.0
+Taranaki Region              2021             1081.0                 931.0              16.1
+Taranaki Region              2022              743.0                1081.0             -31.3
+Taranaki Region              2023              678.0                 743.0              -8.7
+Taranaki Region              2024              563.0                 678.0             -17.0
+Taranaki Region              2025              579.0                 563.0               2.8
+Tasman Region                2020              617.0
+Tasman Region                2021              607.0                 617.0              -1.6
+Tasman Region                2022              741.0                 607.0              22.1
+Tasman Region                2023              428.0                 741.0             -42.2
+Tasman Region                2024              343.0                 428.0             -19.9
+Tasman Region                2025              333.0                 343.0              -2.9
+Waikato Region               2020             4892.0
+Waikato Region               2021             6197.0                4892.0              26.7
+Waikato Region               2022             5523.0                6197.0             -10.9
+Waikato Region               2023             4072.0                5523.0             -26.3
+Waikato Region               2024             3271.0                4072.0             -19.7
+Waikato Region               2025             3625.0                3271.0              10.8
+Wellington Region            2020             3346.0
+Wellington Region            2021             3976.0                3346.0              18.8
+Wellington Region            2022             4155.0                3976.0               4.5
+Wellington Region            2023             2647.0                4155.0             -36.3
+Wellington Region            2024             2014.0                2647.0             -23.9
+Wellington Region            2025             2357.0                2014.0              17.0
+West Coast Region            2020              195.0
+West Coast Region            2021              304.0                 195.0              55.9
+West Coast Region            2022              348.0                 304.0              14.5
+West Coast Region            2023              244.0                 348.0             -29.9
+West Coast Region            2024              251.0                 244.0               2.9
+West Coast Region            2025              215.0                 251.0             -14.3
+
+(96 rows)
+
+================================================================================
+QUERY 3: COVID Impact and Recovery
+================================================================================
+
+-- BUSINESS QUESTION: How did the COVID-19 pandemic disrupt building consent
+-- activity nationally, and how quickly did the market recover? Compare
+-- average monthly consent volumes across pre-COVID, COVID trough, recovery,
+-- and recent periods.
+-- Demonstrates: CASE WHEN period grouping, comparative aggregate analysis
+
+WITH monthly_national AS (
+    SELECT
+        d.year,
+        d.month,
+        f.number_of_consents,
+        f.value_nzd,
+        CASE
+            WHEN d.year = 2019                     THEN '1. Pre-COVID (2019)'
+            WHEN d.year = 2020                     THEN '2. COVID Trough (2020)'
+            WHEN d.year BETWEEN 2021 AND 2022      THEN '3. Recovery (2021-22)'
+            WHEN d.year BETWEEN 2023 AND 2025      THEN '4. Recent (2023-25)'
+        END AS period_group
+    FROM fact_region_consents f
+    JOIN dim_date d          ON f.date_id = d.date_id
+    JOIN dim_region r        ON f.region_id = r.region_id
+    JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+    WHERE r.region_name = 'New Zealand'
+      AND bt.building_type_name = 'All buildings'
+      AND f.consent_nature = 'New'
+      AND d.year BETWEEN 2019 AND 2025
+)
+SELECT
+    period_group,
+    COUNT(*)                                        AS months_in_period,
+    SUM(number_of_consents)                         AS total_consents,
+    ROUND(AVG(number_of_consents), 0)               AS avg_monthly_consents,
+    ROUND(SUM(value_nzd) / 1e9, 2)                  AS total_value_billions,
+    ROUND(AVG(value_nzd) / 1e6, 1)                  AS avg_monthly_value_millions
+FROM monthly_national
+WHERE period_group IS NOT NULL
+GROUP BY period_group
+ORDER BY period_group;
+
+--------------------------------------------------------------------------------
+period_group              months_in_period    total_consents    avg_monthly_consents    total_value_billions    avg_monthly_value_millions
+----------------------  ------------------  ----------------  ----------------------  ----------------------  ----------------------------
+1. Pre-COVID (2019)                     12           43763.0                  3647.0                    19.5                        1622.3
+2. COVID Trough (2020)                  12           44602.0                  3717.0                    20.0                        1664.1
+3. Recovery (2021-22)                   24          108697.0                  4529.0                    52.9                        2202.4
+4. Recent (2023-25)                     36          117965.0                  3277.0                    68.1                        1892.7
+
+(4 rows)
+
+================================================================================
+QUERY 4: Dwelling Type Mix Shift
+================================================================================
+
+-- BUSINESS QUESTION: How has the national mix of housing types changed over
+-- the last decade? Are apartments and townhouses taking a larger share from
+-- standalone houses, signalling a shift toward higher-density living?
+-- Demonstrates: percentage of total with SUM() OVER (PARTITION BY), trends
+
+WITH dwelling_annual AS (
+    SELECT
+        d.year,
+        bt.building_type_name                       AS dwelling_type,
+        SUM(f.number_of_consents)                   AS consents
+    FROM fact_region_consents f
+    JOIN dim_date d          ON f.date_id = d.date_id
+    JOIN dim_region r        ON f.region_id = r.region_id
+    JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+    WHERE r.region_name = 'New Zealand'
+      AND bt.building_type_name IN (
+            'Houses',
+            'Apartments',
+            'Townhouses, flats, units, and other dwellings',
+            'Retirement village units'
+          )
+      AND f.consent_nature = 'New'
+      AND d.year BETWEEN 2015 AND 2025
+    GROUP BY d.year, bt.building_type_name
+)
+SELECT
+    year,
+    dwelling_type,
+    consents,
+    SUM(consents) OVER (PARTITION BY year)          AS year_total,
+    ROUND(
+        consents * 100.0
+        / SUM(consents) OVER (PARTITION BY year),
+        1
+    )                                               AS share_pct
+FROM dwelling_annual
+ORDER BY year, share_pct DESC;
+
+--------------------------------------------------------------------------------
+  year  dwelling_type                                    consents    year_total    share_pct
+------  ---------------------------------------------  ----------  ------------  -----------
+  2015  Houses                                            19038.0       27132.0         70.2
+  2015  Townhouses, flats, units, and other dwellings      3656.0       27132.0         13.5
+  2015  Apartments                                         2539.0       27132.0          9.4
+  2015  Retirement village units                           1899.0       27132.0          7.0
+  2016  Houses                                            21310.0       30066.0         70.9
+  2016  Townhouses, flats, units, and other dwellings      4401.0       30066.0         14.6
+  2016  Apartments                                         2403.0       30066.0          8.0
+  2016  Retirement village units                           1952.0       30066.0          6.5
+  2017  Houses                                            21022.0       31087.0         67.6
+  2017  Townhouses, flats, units, and other dwellings      4875.0       31087.0         15.7
+  2017  Apartments                                         3239.0       31087.0         10.4
+  2017  Retirement village units                           1951.0       31087.0          6.3
+  2018  Houses                                            21125.0       32996.0         64.0
+  2018  Townhouses, flats, units, and other dwellings      6491.0       32996.0         19.7
+  2018  Apartments                                         3551.0       32996.0         10.8
+  2018  Retirement village units                           1829.0       32996.0          5.5
+  2019  Houses                                            22269.0       37627.0         59.2
+  2019  Townhouses, flats, units, and other dwellings      8208.0       37627.0         21.8
+  2019  Apartments                                         4762.0       37627.0         12.7
+  2019  Retirement village units                           2388.0       37627.0          6.3
+  2020  Houses                                            22212.0       39420.0         56.3
+  2020  Townhouses, flats, units, and other dwellings     11603.0       39420.0         29.4
+  2020  Apartments                                         3739.0       39420.0          9.5
+  2020  Retirement village units                           1866.0       39420.0          4.7
+  2021  Houses                                            25587.0       49007.0         52.2
+  2021  Townhouses, flats, units, and other dwellings     16354.0       49007.0         33.4
+  2021  Apartments                                         4196.0       49007.0          8.6
+  2021  Retirement village units                           2870.0       49007.0          5.9
+  2022  Houses                                            21400.0       49538.0         43.2
+  2022  Townhouses, flats, units, and other dwellings     20793.0       49538.0         42.0
+  2022  Apartments                                         4388.0       49538.0          8.9
+  2022  Retirement village units                           2957.0       49538.0          6.0
+  2023  Townhouses, flats, units, and other dwellings     16779.0       37239.0         45.1
+  2023  Houses                                            15675.0       37239.0         42.1
+  2023  Apartments                                         2518.0       37239.0          6.8
+  2023  Retirement village units                           2267.0       37239.0          6.1
+  2024  Houses                                            15780.0       33600.0         47.0
+  2024  Townhouses, flats, units, and other dwellings     14141.0       33600.0         42.1
+  2024  Apartments                                         1981.0       33600.0          5.9
+  2024  Retirement village units                           1698.0       33600.0          5.1
+  2025  Houses                                            16635.0       36619.0         45.4
+  2025  Townhouses, flats, units, and other dwellings     16139.0       36619.0         44.1
+  2025  Apartments                                         2359.0       36619.0          6.4
+  2025  Retirement village units                           1486.0       36619.0          4.1
+
+(44 rows)
+
+================================================================================
+QUERY 5: Seasonal Patterns
+================================================================================
+
+-- BUSINESS QUESTION: Is there a seasonal rhythm to building consent activity
+-- in New Zealand? Identify peak and trough months so that councils and
+-- developers can anticipate workload cycles.
+-- Demonstrates: seasonality analysis, GROUP BY month, descriptive statistics
+
+SELECT
+    d.month,
+    d.month_name,
+    d.is_summer                                     AS nz_summer,
+    COUNT(*)                                        AS data_points,
+    ROUND(AVG(f.number_of_consents), 0)             AS avg_consents,
+    MIN(f.number_of_consents)                       AS min_consents,
+    MAX(f.number_of_consents)                       AS max_consents,
+    ROUND(AVG(f.value_nzd) / 1e6, 1)               AS avg_value_millions
+FROM fact_region_consents f
+JOIN dim_date d          ON f.date_id = d.date_id
+JOIN dim_region r        ON f.region_id = r.region_id
+JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+WHERE r.region_name = 'New Zealand'
+  AND bt.building_type_name = 'All buildings'
+  AND f.consent_nature = 'New'
+  AND d.year BETWEEN 2015 AND 2025
+GROUP BY d.month, d.month_name, d.is_summer
+ORDER BY d.month;
+
+--------------------------------------------------------------------------------
+  month  month_name      nz_summer    data_points    avg_consents    min_consents    max_consents    avg_value_millions
+-------  ------------  -----------  -------------  --------------  --------------  --------------  --------------------
+      1  January                 1             11          2594.0          2023.0          3352.0                1276.9
+      2  February                1             11          3202.0          2205.0          4625.0                1590.0
+      3  March                   1             11          3740.0          2742.0          5804.0                1809.4
+      4  April                   0             11          3111.0          2515.0          4425.0                1519.8
+      5  May                     0             11          3859.0          2727.0          5000.0                1882.1
+      6  June                    0             11          3444.0          2430.0          4806.0                1646.8
+      7  July                    0             11          3710.0          3245.0          4698.0                1731.9
+      8  August                  0             11          3710.0          2734.0          5009.0                1841.4
+      9  September               0             11          3681.0          2754.0          4982.0                1775.1
+     10  October                 0             11          3558.0          2798.0          4459.0                1744.9
+     11  November                1             11          3931.0          3292.0          5196.0                1868.0
+     12  December                1             11          3257.0          2590.0          4551.0                1570.0
+
+(12 rows)
+
+================================================================================
+QUERY 6: Top 10 Territorial Authorities by Consent Volume
+================================================================================
+
+-- BUSINESS QUESTION: Which local councils are processing the most building
+-- consent activity? Rank the top 10 territorial authorities by total consent
+-- value for the latest full year and show their region, volumes, and average
+-- consent size.
+-- Demonstrates: multi-table JOIN, TOP-N with LIMIT, derived metrics
+
+SELECT
+    a.authority_name                                AS territorial_authority,
+    r.region_name                                   AS region,
+    SUM(f.number_of_consents)                       AS total_consents,
+    ROUND(SUM(f.value_nzd) / 1e6, 1)               AS total_value_millions,
+    ROUND(
+        SUM(f.value_nzd)
+        / NULLIF(SUM(f.number_of_consents), 0),
+        0
+    )                                               AS avg_value_per_consent,
+    ROUND(
+        SUM(f.floor_area_sqm)
+        / NULLIF(SUM(f.number_of_consents), 0),
+        0
+    )                                               AS avg_sqm_per_consent,
+    RANK() OVER (ORDER BY SUM(f.value_nzd) DESC)    AS value_rank
+FROM fact_ta_consents f
+JOIN dim_date d          ON f.date_id = d.date_id
+JOIN dim_authority a     ON f.authority_id = a.authority_id
+JOIN dim_region r        ON a.region_id = r.region_id
+JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+WHERE d.year = 2025
+  AND a.authority_name NOT IN ('New Zealand', 'Area Outside Territorial Authority')
+  AND bt.building_type_name = 'All buildings'
+  AND f.consent_nature = 'New'
+GROUP BY a.authority_name, r.region_name
+ORDER BY value_rank
+LIMIT 10;
+
+--------------------------------------------------------------------------------
+territorial_authority      region                  total_consents    total_value_millions    avg_value_per_consent    avg_sqm_per_consent    value_rank
+-------------------------  --------------------  ----------------  ----------------------  -----------------------  ---------------------  ------------
+Auckland                   Auckland Region                16108.0                  9746.7                 605087.0                  172.0             1
+Christchurch City          Canterbury Region               4234.0                  2213.1                 522690.0                  173.0             2
+Queenstown-Lakes District  Otago Region                    1766.0                  1133.3                 641724.0                  155.0             3
+Selwyn District            Canterbury Region               1919.0                   983.7                 512592.0                  211.0             4
+Tauranga City              Bay of Plenty Region             634.0                   488.5                 770461.0                  237.0             5
+Wellington City            Wellington Region                550.0                   466.1                 847480.0                  149.0             6
+Hamilton City              Waikato Region                   912.0                   458.6                 502903.0                  157.0             7
+Waikato District           Waikato Region                   794.0                   414.3                 521773.0                  235.0             8
+Waipa District             Waikato Region                   677.0                   384.5                 567996.0                  219.0             9
+Waimakariri District       Canterbury Region                816.0                   347.4                 425705.0                  180.0            10
+
+(10 rows)
+
+================================================================================
+QUERY 7: Hamilton / Waikato Deep Dive
+================================================================================
+
+-- BUSINESS QUESTION: How does Hamilton City's dwelling consent trend compare
+-- to the national average? Use a 3-month moving average to smooth monthly
+-- noise and highlight whether Hamilton is outpacing or trailing New Zealand.
+-- Demonstrates: moving average window function, subquery comparison, local relevance
+
+WITH hamilton AS (
+    SELECT
+        d.date_id,
+        d.year,
+        d.month,
+        f.number_of_consents                        AS hamilton_consents,
+        f.value_nzd                                 AS hamilton_value
+    FROM fact_ta_consents f
+    JOIN dim_date d          ON f.date_id = d.date_id
+    JOIN dim_authority a     ON f.authority_id = a.authority_id
+    JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+    WHERE a.authority_name = 'Hamilton City'
+      AND bt.building_type_name = 'Dwelling units'
+      AND f.consent_nature = 'New'
+      AND d.year >= 2019
+),
+national AS (
+    SELECT
+        d.date_id,
+        f.number_of_consents                        AS nz_consents
+    FROM fact_region_consents f
+    JOIN dim_date d          ON f.date_id = d.date_id
+    JOIN dim_region r        ON f.region_id = r.region_id
+    JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+    WHERE r.region_name = 'New Zealand'
+      AND bt.building_type_name = 'Dwelling units'
+      AND f.consent_nature = 'New'
+      AND d.year >= 2019
+)
+SELECT
+    h.date_id,
+    h.year,
+    h.month,
+    h.hamilton_consents,
+    n.nz_consents,
+    ROUND(AVG(h.hamilton_consents)
+        OVER (ORDER BY h.date_id
+              ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 1)
+                                                    AS hamilton_3mo_avg,
+    ROUND(AVG(n.nz_consents)
+        OVER (ORDER BY h.date_id
+              ROWS BETWEEN 2 PRECEDING AND CURRENT ROW), 1)
+                                                    AS nz_3mo_avg,
+    ROUND(h.hamilton_consents * 100.0
+        / NULLIF(n.nz_consents, 0), 2)              AS hamilton_share_pct
+FROM hamilton h
+JOIN national n ON h.date_id = n.date_id
+ORDER BY h.date_id;
+
+--------------------------------------------------------------------------------
+  date_id    year    month    hamilton_consents    nz_consents    hamilton_3mo_avg    nz_3mo_avg    hamilton_share_pct
+---------  ------  -------  -------------------  -------------  ------------------  ------------  --------------------
+   201901    2019        1                 65.0         2496.0                65.0        2496.0                   2.6
+   201902    2019        2                117.0         3098.0                91.0        2797.0                   3.8
+   201903    2019        3                181.0         3180.0               121.0        2924.7                   5.7
+   201904    2019        4                 75.0         2605.0               124.3        2961.0                   2.9
+   201905    2019        5                210.0         3724.0               155.3        3169.7                   5.6
+   201906    2019        6                113.0         2887.0               132.7        3072.0                   3.9
+   201907    2019        7                137.0         3420.0               153.3        3343.7                   4.0
+   201908    2019        8                155.0         3265.0               135.0        3190.7                   4.8
+   201909    2019        9                211.0         3347.0               167.7        3344.0                   6.3
+   201910    2019       10                150.0         3412.0               172.0        3341.3                   4.4
+   201911    2019       11                149.0         3238.0               170.0        3332.3                   4.6
+   201912    2019       12                123.0         2955.0               140.7        3201.7                   4.2
+   202001    2020        1                 58.0         2564.0               110.0        2919.0                   2.3
+   202002    2020        2                136.0         3285.0               105.7        2934.7                   4.1
+   202003    2020        3                110.0         2915.0               101.3        2921.3                   3.8
+   202004    2020        4                 75.0         2174.0               107.0        2791.3                   3.5
+   202005    2020        5                137.0         3562.0               107.3        2883.7                   3.9
+   202006    2020        6                153.0         3477.0               121.7        3071.0                   4.4
+   202007    2020        7                113.0         3391.0               134.3        3476.7                   3.3
+   202008    2020        8                102.0         3156.0               122.7        3341.3                   3.2
+   202009    2020        9                135.0         3605.0               116.7        3384.0                   3.7
+   202010    2020       10                143.0         3659.0               126.7        3473.3                   3.9
+   202011    2020       11                133.0         3881.0               137.0        3715.0                   3.4
+   202012    2020       12                115.0         3751.0               130.3        3763.7                   3.1
+   202101    2021        1                121.0         3025.0               123.0        3552.3                   4.0
+   202102    2021        2                163.0         3129.0               133.0        3301.7                   5.2
+   202103    2021        3                139.0         4222.0               141.0        3458.7                   3.3
+   202104    2021        4                 83.0         3995.0               128.3        3782.0                   2.1
+   202105    2021        5                213.0         4201.0               145.0        4139.3                   5.1
+   202106    2021        6                140.0         4316.0               145.3        4170.7                   3.2
+   202107    2021        7                148.0         4222.0               167.0        4246.3                   3.5
+   202108    2021        8                178.0         4508.0               155.3        4348.7                   4.0
+   202109    2021        9                173.0         4521.0               166.3        4417.0                   3.8
+   202110    2021       10                103.0         4048.0               151.3        4359.0                   2.5
+   202111    2021       11                150.0         4692.0               142.0        4420.3                   3.2
+   202112    2021       12                138.0         4128.0               130.3        4289.3                   3.3
+   202201    2022        1                 62.0         2835.0               116.7        3885.0                   2.2
+   202202    2022        2                102.0         4195.0               100.7        3719.3                   2.4
+   202203    2022        3                180.0         5303.0               114.7        4111.0                   3.4
+   202204    2022        4                121.0         3719.0               134.3        4405.7                   3.2
+   202205    2022        5                114.0         4528.0               138.3        4516.7                   2.5
+   202206    2022        6                108.0         4037.0               114.3        4094.7                   2.7
+   202207    2022        7                113.0         4100.0               111.7        4221.7                   2.8
+   202208    2022        8                201.0         4547.0               140.7        4228.0                   4.4
+   202209    2022        9                113.0         4600.0               142.3        4415.7                   2.5
+   202210    2022       10                 95.0         3568.0               136.3        4238.3                   2.7
+   202211    2022       11                125.0         4649.0               111.0        4272.3                   2.7
+   202212    2022       12                110.0         3457.0               110.0        3891.3                   3.2
+   202301    2023        1                 80.0         2777.0               105.0        3627.7                   2.9
+   202302    2023        2                 93.0         2972.0                94.3        3068.7                   3.1
+   202303    2023        3                138.0         3971.0               103.7        3240.0                   3.5
+   202304    2023        4                 80.0         2761.0               103.7        3234.7                   2.9
+   202305    2023        5                135.0         3725.0               117.7        3485.7                   3.6
+   202306    2023        6                188.0         3402.0               134.3        3296.0                   5.5
+   202307    2023        7                104.0         3058.0               142.3        3395.0                   3.4
+   202308    2023        8                141.0         3170.0               144.3        3210.0                   4.5
+   202309    2023        9                 70.0         2898.0               105.0        3042.0                   2.4
+   202310    2023       10                 53.0         3060.0                88.0        3042.7                   1.7
+   202311    2023       11                 70.0         2958.0                64.3        2972.0                   2.4
+   202312    2023       12                127.0         2487.0                83.3        2835.0                   5.1
+   202401    2024        1                 28.0         1991.0                75.0        2478.7                   1.4
+   202402    2024        2                 73.0         2795.0                76.0        2424.3                   2.6
+   202403    2024        3                115.0         2931.0                72.0        2572.3                   3.9
+   202404    2024        4                 58.0         2926.0                82.0        2884.0                   2.0
+   202405    2024        5                 82.0         3175.0                85.0        3010.7                   2.6
+   202406    2024        6                128.0         2178.0                89.3        2759.7                   5.9
+   202407    2024        7                 71.0         3352.0                93.7        2901.7                   2.1
+   202408    2024        8                115.0         2881.0               104.7        2803.7                   4.0
+   202409    2024        9                 32.0         2943.0                72.7        3058.7                   1.1
+   202410    2024       10                 68.0         2850.0                71.7        2891.3                   2.4
+   202411    2024       11                 46.0         3100.0                48.7        2964.3                   1.5
+   202412    2024       12                 68.0         2478.0                60.7        2809.3                   2.7
+   202501    2025        1                 52.0         2203.0                55.3        2593.7                   2.4
+   202502    2025        2                 87.0         2578.0                69.0        2419.7                   3.4
+   202503    2025        3                107.0         3398.0                82.0        2726.3                   3.1
+   202504    2025        4                 94.0         2418.0                96.0        2798.0                   3.9
+   202505    2025        5                 51.0         3151.0                84.0        2989.0                   1.6
+   202506    2025        6                 57.0         2627.0                67.3        2732.0                   2.2
+   202507    2025        7                 81.0         3252.0                63.0        3010.0                   2.5
+   202508    2025        8                104.0         3080.0                80.7        2986.3                   3.4
+   202509    2025        9                 52.0         3747.0                79.0        3359.7                   1.4
+   202510    2025       10                 69.0         3520.0                75.0        3449.0                   2.0
+   202511    2025       11                 81.0         3517.0                67.3        3594.7                   2.3
+   202512    2025       12                 42.0         3128.0                64.0        3388.3                   1.3
+
+(84 rows)
+
+================================================================================
+QUERY 8: High-Value Consent Analysis
+================================================================================
+
+-- BUSINESS QUESTION: Which regions and building types dominate the premium
+-- segment of the market? Classify regions into value quartiles based on
+-- average consent value and identify where high-value construction is
+-- concentrated.
+-- Demonstrates: NTILE() window function, derived metrics, filtering on computed values
+
+WITH region_value_profile AS (
+    SELECT
+        r.region_name,
+        SUM(f.number_of_consents)                   AS total_consents,
+        ROUND(SUM(f.value_nzd) / 1e6, 1)           AS total_value_millions,
+        ROUND(
+            SUM(f.value_nzd)
+            / NULLIF(SUM(f.number_of_consents), 0),
+            0
+        )                                           AS avg_value_per_consent,
+        ROUND(
+            SUM(f.floor_area_sqm)
+            / NULLIF(SUM(f.number_of_consents), 0),
+            0
+        )                                           AS avg_sqm_per_consent
+    FROM fact_region_consents f
+    JOIN dim_date d          ON f.date_id = d.date_id
+    JOIN dim_region r        ON f.region_id = r.region_id
+    JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+    WHERE d.year BETWEEN 2023 AND 2025
+      AND r.is_aggregate = 0
+      AND bt.building_type_name = 'All buildings'
+      AND f.consent_nature = 'New'
+    GROUP BY r.region_name
+),
+quartiled AS (
+    SELECT
+        *,
+        NTILE(4) OVER (ORDER BY avg_value_per_consent) AS value_quartile
+    FROM region_value_profile
+)
+SELECT
+    region_name,
+    total_consents,
+    total_value_millions,
+    avg_value_per_consent,
+    avg_sqm_per_consent,
+    value_quartile,
+    CASE value_quartile
+        WHEN 4 THEN 'Premium'
+        WHEN 3 THEN 'Above Average'
+        WHEN 2 THEN 'Below Average'
+        WHEN 1 THEN 'Budget'
+    END                                             AS value_segment
+FROM quartiled
+ORDER BY avg_value_per_consent DESC;
+
+--------------------------------------------------------------------------------
+region_name                  total_consents    total_value_millions    avg_value_per_consent    avg_sqm_per_consent    value_quartile  value_segment
+-------------------------  ----------------  ----------------------  -----------------------  ---------------------  ----------------  ---------------
+Tasman Region                        1104.0                   722.9                 654791.0                  219.0                 4  Premium
+Otago Region                         7738.0                  4936.3                 637936.0                  172.0                 4  Premium
+Auckland Region                     46629.0                 28202.5                 604827.0                  181.0                 4  Premium
+Wellington Region                    7018.0                  4238.8                 603988.0                  154.0                 4  Premium
+Bay of Plenty Region                 5323.0                  3214.9                 603955.0                  189.0                 3  Above Average
+Northland Region                     3125.0                  1857.2                 594318.0                  196.0                 3  Above Average
+Hawke's Bay Region                   2570.0                  1502.7                 584690.0                  208.0                 3  Above Average
+Waikato Region                      10968.0                  6080.3                 554365.0                  212.0                 3  Above Average
+Marlborough Region                    872.0                   481.2                 551834.0                  207.0                 2  Below Average
+Nelson Region                         783.0                   431.6                 551252.0                  168.0                 2  Below Average
+Canterbury Region                   22767.0                 11995.3                 526873.0                  192.0                 2  Below Average
+Manawatu-Whanganui Region            4148.0                  2130.9                 513711.0                  191.0                 2  Below Average
+Southland Region                     1650.0                   840.8                 509562.0                  265.0                 1  Budget
+Taranaki Region                      1820.0                   910.1                 500080.0                  205.0                 1  Budget
+West Coast Region                     710.0                   293.2                 412918.0                  160.0                 1  Budget
+Gisborne Region                       732.0                   296.6                 405152.0                  121.0                 1  Budget
+
+(16 rows)
+
+================================================================================
+QUERY 9: Supply Concentration Risk
+================================================================================
+
+-- BUSINESS QUESTION: How concentrated is New Zealand's dwelling supply
+-- pipeline? What percentage of national consents come from the top 3 regions,
+-- and has this concentration increased or decreased over the last decade?
+-- Demonstrates: cumulative percentage, RANK(), trend analysis, strategic insight
+
+WITH regional_annual AS (
+    SELECT
+        d.year,
+        r.region_name,
+        SUM(f.number_of_consents)                   AS consents
+    FROM fact_region_consents f
+    JOIN dim_date d          ON f.date_id = d.date_id
+    JOIN dim_region r        ON f.region_id = r.region_id
+    JOIN dim_building_type bt ON f.building_type_id = bt.building_type_id
+    WHERE r.is_aggregate = 0
+      AND bt.building_type_name = 'Dwelling units'
+      AND f.consent_nature = 'New'
+      AND d.year BETWEEN 2015 AND 2025
+    GROUP BY d.year, r.region_name
+),
+ranked AS (
+    SELECT
+        year,
+        region_name,
+        consents,
+        RANK() OVER (PARTITION BY year ORDER BY consents DESC) AS rk,
+        SUM(consents) OVER (PARTITION BY year)      AS national_total
+    FROM regional_annual
+)
+SELECT
+    year,
+    GROUP_CONCAT(
+        CASE WHEN rk <= 3 THEN region_name END, ', '
+    )                                               AS top_3_regions,
+    SUM(CASE WHEN rk <= 3 THEN consents ELSE 0 END)
+                                                    AS top_3_consents,
+    MAX(national_total)                             AS national_total,
+    ROUND(
+        SUM(CASE WHEN rk <= 3 THEN consents ELSE 0 END)
+        * 100.0 / MAX(national_total),
+        1
+    )                                               AS top_3_share_pct
+FROM ranked
+GROUP BY year
+ORDER BY year;
+
+--------------------------------------------------------------------------------
+  year  top_3_regions                                         top_3_consents    national_total    top_3_share_pct
+------  --------------------------------------------------  ----------------  ----------------  -----------------
+  2015  Auckland Region, Canterbury Region, Waikato Region           18736.0           27129.0               69.1
+  2016  Auckland Region, Canterbury Region, Waikato Region           19481.0           30063.0               64.8
+  2017  Auckland Region, Canterbury Region, Waikato Region           19378.0           31081.0               62.3
+  2018  Auckland Region, Canterbury Region, Waikato Region           21373.0           32988.0               64.8
+  2019  Auckland Region, Canterbury Region, Waikato Region           24713.0           37626.0               65.7
+  2020  Auckland Region, Canterbury Region, Waikato Region           26588.0           39412.0               67.5
+  2021  Auckland Region, Canterbury Region, Waikato Region           33479.0           49003.0               68.3
+  2022  Auckland Region, Canterbury Region, Waikato Region           34943.0           49537.0               70.5
+  2023  Auckland Region, Canterbury Region, Waikato Region           25995.0           37238.0               69.8
+  2024  Auckland Region, Canterbury Region, Waikato Region           23238.0           33599.0               69.2
+  2025  Auckland Region, Canterbury Region, Waikato Region           25977.0           36618.0               70.9
+
+(11 rows)
+
+================================================================================
+QUERY 10: Quarterly Executive Summary View
+================================================================================
+
+-- BUSINESS QUESTION: Provide a single view that a manager can query for any
+-- quarter to see total consents, total value, average floor area, quarter-on-
+-- quarter change, year-on-year change, and the top-performing region. This
+-- serves as a go-to executive reporting layer.
+-- Demonstrates: CREATE VIEW, multiple LAG() window functions, subquery for top region
+
+-- (See queries/create_view.sql for the CREATE VIEW statement)
+-- This query selects from the view for the most recent 8 quarters:
+
+SELECT *
+FROM vw_quarterly_executive
+ORDER BY year DESC, quarter DESC
+LIMIT 8;
+
+--------------------------------------------------------------------------------
+  year    quarter    total_consents    total_value_millions    avg_floor_area_sqm    qoq_consents_pct    yoy_consents_pct    yoy_value_pct  top_region_by_value
+------  ---------  ----------------  ----------------------  --------------------  ------------------  ------------------  ---------------  ---------------------
+  2025          4           11056.0                  6031.9                 170.0                 0.4                19.6             12.5  Auckland Region
+  2025          3           11011.0                  6168.0                 173.0                21.2                 9.1              7.2  Auckland Region
+  2025          2            9087.0                  5553.1                 204.0                 1.7                -0.8              3.1  Auckland Region
+  2025          1            8935.0                  5062.6                 185.0                -3.4                 5.1             -8.1  Auckland Region
+  2024          4            9246.0                  5360.0                 180.0                -8.4                -1.5              2.0  Auckland Region
+  2024          3           10097.0                  5752.7                 181.0                10.2                 0.7              3.5  Auckland Region
+  2024          2            9162.0                  5386.0                 185.0                 7.8               -15.6            -16.9  Auckland Region
+  2024          1            8501.0                  5509.8                 206.0                -9.4               -19.8             -8.5  Auckland Region
+
+(8 rows)
